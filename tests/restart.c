@@ -3,6 +3,7 @@
 #include <systemd/sd-login.h>
 
 static GPtrArray *commands;
+static GPtrArray *restart_logs;
 static guint fail_command;
 static guint detached_commands;
 static guint status_depth;
@@ -25,7 +26,14 @@ static void Test_run_shell_detached ( const gchar *command, ... )
 
 static void Test_info ( const gchar *function, const gchar *facility, const gchar *prefix,
                         guint priority, const gchar *format, ... )
- { }
+ { if (g_strcmp0(function, "Agent_restart_one") != 0) return;
+   va_list args;
+   va_start(args, format);
+   gchar *message = g_strdup_vprintf(format, args);
+   va_end(args);
+   g_ptr_array_add(restart_logs, g_strdup_printf("%u:%s", priority, message));
+   g_free(message);
+ }
 
 static gchar *Test_get_tech_id ( struct ABLS_AGENT *agent ) { return("SERVER"); }
 static gchar *Test_get_classe ( struct ABLS_AGENT *agent ) { return("server"); }
@@ -92,6 +100,7 @@ static void Test_json_unref ( JsonNode *node )
 static void Test_reset ( void )
  { g_assert_cmpuint(status_depth, ==, 0);
    g_ptr_array_set_size(commands, 0);
+   g_ptr_array_set_size(restart_logs, 0);
    fail_command = 0;
    detached_commands = 0;
    unrefs = 0;
@@ -118,13 +127,26 @@ static void Test_generic ( void ) { Test_sequence("modbus", "abls-agent-modbus@T
 static void Test_dls ( void ) { Test_sequence("DLS", "abls-agent-dls"); }
 
 static void Test_failures ( void )
- { for (guint index = 1; index <= 4; index++)
+ { const guint expected_counts[] = { 3, 4, 3, 4 };
+   for (guint index = 1; index <= 4; index++)
     { Test_reset();
       fail_command = index;
       g_assert_false(Agent_restart_one("modbus", "TEST", NULL));
-      g_assert_cmpuint(commands->len, ==, index);
+      g_assert_cmpuint(commands->len, ==, expected_counts[index - 1]);
+      if (index <= 2)
+       { g_assert_cmpstr(g_ptr_array_index(commands, index), ==, "sudo -n systemctl enable abls-agent-modbus@TEST");
+         g_assert_cmpstr(g_ptr_array_index(commands, index + 1), ==, "sudo -n systemctl start abls-agent-modbus@TEST");
+       }
       g_assert_cmpuint(status_depth, ==, 0);
     }
+   Test_reset();
+   package_installed = FALSE;
+   fail_command = 1;
+   g_assert_false(Agent_restart_one("modbus", "TEST", NULL));
+   g_assert_cmpuint(commands->len, ==, 4);
+   g_assert_cmpstr(g_ptr_array_index(commands, 1), ==, "sudo -n apt install -y abls-agent-modbus");
+   g_assert_cmpstr(g_ptr_array_index(commands, 3), ==, "sudo -n systemctl start abls-agent-modbus@TEST");
+   g_assert_cmpuint(status_depth, ==, 0);
    Test_reset();
    package_installed = FALSE;
    fail_command = 3;
@@ -132,6 +154,26 @@ static void Test_failures ( void )
    g_assert_cmpuint(commands->len, ==, 3);
    g_assert_cmpstr(g_ptr_array_index(commands, 2), ==, "sudo -n apt install -y abls-agent-modbus");
    g_assert_cmpuint(status_depth, ==, 0);
+ }
+
+static void Test_restart_logs ( void )
+ { const guint failures[] = { 0, 1, 3 };
+   const gchar *expected_stop[] = {
+       "5:Restart stop succeeded for agent 'TEST' (class 'modbus')",
+       "3:Restart stop failed for agent 'TEST' (class 'modbus')",
+       "5:Restart stop succeeded for agent 'TEST' (class 'modbus')" };
+   const gchar *expected_start[] = {
+       "5:Restart start succeeded for agent 'TEST' (class 'modbus')",
+       "5:Restart start succeeded for agent 'TEST' (class 'modbus')",
+       "3:Restart start failed for agent 'TEST' (class 'modbus')" };
+   for (guint index = 0; index < G_N_ELEMENTS(failures); index++)
+    { Test_reset();
+      fail_command = failures[index];
+      Agent_restart_one("modbus", "TEST", NULL);
+      g_assert_cmpuint(restart_logs->len, ==, 2);
+      g_assert_cmpstr(g_ptr_array_index(restart_logs, 0), ==, expected_stop[index]);
+      g_assert_cmpstr(g_ptr_array_index(restart_logs, 1), ==, expected_start[index]);
+    }
  }
 
 static void Test_audio ( void )
@@ -194,13 +236,16 @@ static void Test_wrappers ( void )
 gint main ( gint argc, gchar **argv )
  { g_test_init(&argc, &argv, NULL);
    commands = g_ptr_array_new_with_free_func(g_free);
+   restart_logs = g_ptr_array_new_with_free_func(g_free);
    g_test_add_func("/restart/generic", Test_generic);
    g_test_add_func("/restart/dls", Test_dls);
    g_test_add_func("/restart/failures", Test_failures);
+   g_test_add_func("/restart/logs", Test_restart_logs);
    g_test_add_func("/restart/audio", Test_audio);
    g_test_add_func("/restart/server", Test_server);
    g_test_add_func("/restart/wrappers", Test_wrappers);
    gint result = g_test_run();
    g_ptr_array_unref(commands);
+   g_ptr_array_unref(restart_logs);
    return(result);
  }

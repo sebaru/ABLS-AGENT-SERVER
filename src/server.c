@@ -187,9 +187,9 @@ end:
     return(NULL);
   }
 /******************************************************************************************************************************/
-/* Agent_restart_thread: redémarre l'agent                                                                                    */
-/* Entrée: La structure afférente                                                                                             */
-/* Sortie: néant                                                                                                              */
+/* Agent_restart_one: redémarre l'agent, même si son arrêt échoue                                                             */
+/* Entrées: classe, identifiant technique et description de l'agent                                                          */
+/* Sortie: TRUE si l'arrêt et le démarrage ont réussi, ou si le redémarrage du serveur est demandé                           */
 /******************************************************************************************************************************/
  static gboolean Agent_restart_one ( gchar *agent_classe, gchar *agent_tech_id, gchar *description )
   { if (!agent_classe || !agent_tech_id)
@@ -203,23 +203,16 @@ end:
     if ( g_strcmp0 ( agent_tech_id, Agent_get_tech_id ( Agent ) ) == 0 )                        /* Arret du server lui même ? */
      { if (Run_shell ( "sudo -n systemctl enable abls-agent-server" ) != 0) goto end;
        Run_shell_detached ( "sudo -n systemctl restart abls-agent-server" );
-       success = TRUE;
-       Info( __func__, Agent_get_classe ( Agent ), Agent_get_tech_id ( Agent ), LOG_NOTICE,
-             "Server restart requested" );
      }
     else
-     { success = Agent_stop_one  ( agent_classe, agent_tech_id, description ) &&
-                 Agent_start_one ( agent_classe, agent_tech_id, description );
-       if (success)
-        { Info( __func__, Agent_get_classe ( Agent ), Agent_get_tech_id ( Agent ), LOG_NOTICE,
-                "Agent '%s' (class '%s') restarted", agent_tech_id, agent_classe );
-        }
+     { gboolean stopped = Agent_stop_one ( agent_classe, agent_tech_id, description );
+       Info( __func__, Agent_get_classe ( Agent ), Agent_get_tech_id ( Agent ), stopped ? LOG_NOTICE : LOG_ERR,
+             "Stop %s for agent '%s' (class '%s')", stopped ? "succeeded" : "failed", agent_tech_id, agent_classe );
+       gboolean started = Agent_start_one ( agent_classe, agent_tech_id, description );
+       Info( __func__, Agent_get_classe ( Agent ), Agent_get_tech_id ( Agent ), started ? LOG_NOTICE : LOG_ERR,
+             "Start %s for agent '%s' (class '%s')", started ? "succeeded" : "failed", agent_tech_id, agent_classe );
      }
 end:
-    if (!success)
-     { Info( __func__, Agent_get_classe ( Agent ), Agent_get_tech_id ( Agent ), LOG_ERR,
-             "Failed to restart agent '%s' (class '%s')", agent_tech_id, agent_classe );
-     }
     Agent_status_pop ( Agent, agent_status );
     return(success);
   }
