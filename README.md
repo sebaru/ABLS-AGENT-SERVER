@@ -7,6 +7,9 @@ Local agent lifecycle manager for an Abls-Habitat server.
 - Facility fixed to `server`
 - Starts configured `local_agents`
 - Handles API commands to start, stop, restart, and upgrade local agents
+- Runs `assistant` agents as systemd user services in the active `seat0` session.
+  Without an active session, it falls back to the `abls-agent-assistant`
+  service account.
 
 ## Build
 

@@ -31,9 +31,9 @@
  struct ABLS_AGENT *Agent = NULL;                                                                     /* Structure de l'agent */
 
 /******************************************************************************************************************************/
-/* Agent_get_active_session: appelé lorsque l'agent doit être arrêté                                                          */
-/* Entrée: néant                                                                                                              */
-/* Sortie: la structure passwd du user connecté, le cas échéant                                                               */
+/* Agent_get_active_session: recherche la session active ou un compte de repli                                                */
+/* Entrée: nom du compte de repli ou NULL                                                                                    */
+/* Sortie: structure passwd de la session active ou du compte de repli, sinon NULL                                           */
 /******************************************************************************************************************************/
  static struct passwd *Agent_get_active_session ( gchar *fallback_user )
   { gchar *session = NULL;
@@ -70,11 +70,11 @@
      { if (Run_shell ( "sudo -n systemctl disable abls-agent-dls" ) != 0) goto end;
        if (Run_shell ( "sudo -n systemctl stop abls-agent-dls" ) != 0) goto end;
      }
-    else if ( g_strcmp0 ( agent_classe, "audio" ) == 0 )                            /* Pour les agents en mode systemd --user */
-     { struct passwd *pwd = Agent_get_active_session ( "abls-agent-audio");
+    else if ( g_strcmp0 ( agent_classe, "audio" ) == 0 || g_strcmp0 ( agent_classe, "assistant" ) == 0 )
+     { struct passwd *pwd = Agent_get_active_session ( g_strcmp0 ( agent_classe, "audio" ) == 0 ? "abls-agent-audio" : "abls-agent-assistant" );
        if (!pwd)
         { Info( __func__, Agent_get_classe ( Agent ), Agent_get_tech_id ( Agent ), LOG_ERR,
-                "Active session: No 'abls-agent-audio' session found for  %s (class %s): %s",
+                "Active session: No active seat0 session or applicable fallback found for %s (class %s): %s",
                 agent_tech_id, agent_classe, description );
           goto end;
         }
@@ -131,11 +131,11 @@ end:
       if (Run_shell ( "sudo -n %s install -y abls-agent-%s", (Agent_is_apt ( Agent ) ? "apt" : "dnf"), agent_classe ) != 0) goto end;
      } else g_free(path);
 
-    if ( g_strcmp0 ( agent_classe, "audio" ) == 0 )                                 /* Pour les agents en mode systemd --user */
-     { struct passwd *pwd = Agent_get_active_session ( "abls-agent-audio");
+    if ( g_strcmp0 ( agent_classe, "audio" ) == 0 || g_strcmp0 ( agent_classe, "assistant" ) == 0 )
+     { struct passwd *pwd = Agent_get_active_session ( g_strcmp0 ( agent_classe, "audio" ) == 0 ? "abls-agent-audio" : "abls-agent-assistant" );
        if (!pwd)
         { Info( __func__, Agent_get_classe ( Agent ), Agent_get_tech_id ( Agent ), LOG_ERR,
-                "Active session: No active seat0 session or 'abls-agent-audio' user found for %s (class %s): %s",
+                "Active session: No active seat0 session or applicable fallback found for %s (class %s): %s",
                 agent_tech_id, agent_classe, description );
           goto end;
         }

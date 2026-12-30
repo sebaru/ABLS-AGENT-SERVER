@@ -63,9 +63,11 @@ static struct passwd *Test_getpwuid ( uid_t uid )
  }
 
 static struct passwd *Test_getpwnam ( const gchar *name )
- { static struct passwd user = { .pw_name = "abls-agent-audio", .pw_uid = 1001 };
-   g_assert_cmpstr(name, ==, "abls-agent-audio");
-   return(session_mode == 0 ? &user : NULL);
+ { static struct passwd audio = { .pw_name = "abls-agent-audio", .pw_uid = 1001 };
+   static struct passwd assistant = { .pw_name = "abls-agent-assistant", .pw_uid = 1002 };
+   g_assert_true(g_strcmp0(name, "abls-agent-audio") == 0 || g_strcmp0(name, "abls-agent-assistant") == 0);
+   if (session_mode != 0) return(NULL);
+   return(g_strcmp0(name, "abls-agent-audio") == 0 ? &audio : &assistant);
  }
 
 static gchar *Test_find_program ( const gchar *name )
@@ -199,6 +201,46 @@ static void Test_audio ( void )
    g_assert_cmpuint(status_depth, ==, 0);
  }
 
+static void Test_assistant ( void )
+ { const gchar *actions[] = { "disable", "stop", "enable", "start" };
+   for (gint mode = -1; mode <= 1; mode++)
+    { Test_reset();
+      session_mode = mode;
+      g_assert_cmpint(Agent_stop_one("assistant", "TEST", NULL), ==, mode >= 0);
+      g_assert_cmpint(Agent_start_one("assistant", "TEST", NULL), ==, mode >= 0);
+      g_assert_cmpuint(commands->len, ==, mode < 0 ? 0 : G_N_ELEMENTS(actions));
+      for (guint index = 0; index < commands->len; index++)
+       { guint uid = mode == 1 ? 1000 : 1002;
+         gchar *expected = g_strdup_printf("env XDG_RUNTIME_DIR=/run/user/%u DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%u/bus "
+                                           "sudo -n -E -u %s systemctl --user %s abls-agent-assistant@TEST",
+                                           uid, uid, mode == 1 ? "desktop" : "abls-agent-assistant", actions[index]);
+         g_assert_cmpstr(g_ptr_array_index(commands, index), ==, expected);
+         g_free(expected);
+       }
+      g_assert_cmpuint(status_depth, ==, 0);
+    }
+ }
+
+static void Test_audio_user_services ( void )
+ { const gchar *actions[] = { "disable", "stop", "enable", "start" };
+   for (gint mode = 0; mode <= 1; mode++)
+    { Test_reset();
+      session_mode = mode;
+      g_assert_true(Agent_stop_one("audio", "TEST", NULL));
+      g_assert_true(Agent_start_one("audio", "TEST", NULL));
+      g_assert_cmpuint(commands->len, ==, G_N_ELEMENTS(actions));
+      for (guint index = 0; index < G_N_ELEMENTS(actions); index++)
+       { guint uid = mode == 1 ? 1000 : 1001;
+         gchar *expected = g_strdup_printf("env XDG_RUNTIME_DIR=/run/user/%u DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%u/bus "
+                                           "sudo -n -E -u %s systemctl --user %s abls-agent-audio@TEST",
+                                           uid, uid, mode == 1 ? "desktop" : "abls-agent-audio", actions[index]);
+         g_assert_cmpstr(g_ptr_array_index(commands, index), ==, expected);
+         g_free(expected);
+       }
+      g_assert_cmpuint(status_depth, ==, 0);
+    }
+ }
+
 static void Test_server ( void )
  { Test_reset();
    g_assert_true(Agent_restart_one("server", "SERVER", NULL));
@@ -242,6 +284,8 @@ gint main ( gint argc, gchar **argv )
    g_test_add_func("/restart/failures", Test_failures);
    g_test_add_func("/restart/logs", Test_restart_logs);
    g_test_add_func("/restart/audio", Test_audio);
+   g_test_add_func("/restart/assistant", Test_assistant);
+   g_test_add_func("/restart/audio-user-services", Test_audio_user_services);
    g_test_add_func("/restart/server", Test_server);
    g_test_add_func("/restart/wrappers", Test_wrappers);
    gint result = g_test_run();
